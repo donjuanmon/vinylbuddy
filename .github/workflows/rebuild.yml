@@ -5,7 +5,9 @@ name: Weekly rebuild
 
 on:
   schedule:
-    - cron: "17 4 * * 1"
+    # Sunday: GitHub often starts scheduled runs hours late (up to ~17 h seen),
+    # and bender's weekly pull runs Monday 09:00, so a Monday build missed it.
+    - cron: "17 4 * * 0"
   push:
     branches: [master]
   workflow_dispatch:
@@ -47,3 +49,15 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  # GitHub disables scheduled workflows after 60 days without repo activity, and
+  # scheduled runs don't count. Re-enabling the workflow through the API resets
+  # that clock, so a weekly run keeps the schedule alive indefinitely.
+  keepalive:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/rebuild.yml/enable"
