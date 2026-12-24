@@ -78,6 +78,94 @@ async function fetchCoverArt(releaseId, logger) {
   }
 }
 
+const fallbackCoverArt = new Map();
+
+function rememberCoverArt(key, url) {
+  if (fallbackCoverArt.size >= 500) {
+    fallbackCoverArt.delete(fallbackCoverArt.keys().next().value);
+  }
+  fallbackCoverArt.set(key, url);
+  return url;
+}
+
+function lettersOnly(value) {
+  return normalizeText(value).normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+// Stricter than titlesRoughlyMatch: "Adam Richard Tucker" isn't "Richard Tucker". Titles may
+// continue, because Shazam names medleys like "O Come, All Ye Faithful-The First Noel".
+function isSameSong(heard, title, artists) {
+  const [heardTitle, foundTitle] = [lettersOnly(heard?.title), lettersOnly(title)];
+  const heardArtist = lettersOnly(heard?.artist);
+  return Boolean(heardTitle && foundTitle && heardArtist)
+    && (heardTitle.startsWith(foundTitle) || foundTitle.startsWith(heardTitle))
+    && artists.some((artist) => lettersOnly(artist) === heardArtist);
+}
+
+export async function findITunesCoverArt({ recording, album, logger }) {
+  const key = `itunes:${lettersOnly(recording?.artist)}:${lettersOnly(recording?.title)}`;
+  if (fallbackCoverArt.has(key)) {
+    return fallbackCoverArt.get(key);
+  }
+
+  try {
+    const response = await axios.get("https://itunes.apple.com/search", {
+      params: { term: `${recording?.artist} ${recording?.title}`, entity: "song", limit: 25 },
+      timeout: 5000,
+    });
+    const songs = (response.data.results || []).filter(
+      (song) => song.artworkUrl100 && isSameSong(recording, song.trackName, [song.artistName]),
+    );
+    const best = songs.find((song) => lettersOnly(song.collectionName) === lettersOnly(album)) || songs[0];
+    return rememberCoverArt(key, best ? best.artworkUrl100.replace("100x100", "400x400") : null);
+  } catch (error) {
+    logger.warn(`Could not search iTunes for cover art: ${error.message}`);
+    return null;
+  }
+}
+
+// A 500 px front cover, for tracks where Shazam has none. Small enough for LED displays, which
+// can't decode the full-size scans. The answer is remembered, because the same track is
+// recognized about once a minute while it plays.
+async function fetchSmallFrontCover(releaseId, logger) {
+  if (fallbackCoverArt.has(releaseId)) {
+    return fallbackCoverArt.get(releaseId);
+  }
+
+  let url = null;
+  try {
+    const response = await axios.get(`https://coverartarchive.org/release/${releaseId}`, {
+      timeout: 10000,
+    });
+    const front = response.data.images?.find((image) => image.front);
+    url = (front?.thumbnails?.["500"] || front?.thumbnails?.large || "").replace(/^http:/, "https:") || null;
+  } catch (error) {
+    if (error.response?.status !== 404) {
+      logger.warn(`Could not fetch fallback cover art: ${error.message}`);
+      return null;
+    }
+  }
+
+  return rememberCoverArt(releaseId, url);
+}
+
+// The last MusicBrainz query is loose and can return another song, so only use cover art when both
+// the title and the artist match what Shazam heard.
+export async function findFallbackCoverArt({ recording, musicBrainzRecording, releaseCandidates, logger }) {
+  const credits = (musicBrainzRecording["artist-credit"] || []).map((credit) => credit.name);
+  if (!isSameSong(recording, musicBrainzRecording.title, [...credits, credits.join("")])) {
+    return null;
+  }
+
+  for (const candidate of releaseCandidates.slice(0, 3)) {
+    const url = candidate.release_id && await fetchSmallFrontCover(candidate.release_id, logger);
+    if (url) {
+      return url;
+    }
+  }
+  return null;
+}
+
 async function fetchReleaseDetails(releaseId, musicBrainzUserAgent) {
   const response = await axios.get(`https://musicbrainz.org/ws/2/release/${releaseId}`, {
     params: {
@@ -282,7 +370,12 @@ async function enrichShazamResultWithMusicBrainz(result, musicBrainzUserAgent, l
       },
       release_candidates: releaseCandidates,
       confidence: computeResultConfidence(result.method, releaseCandidates),
-      coverArtUrl: result.coverArtUrl || null,
+      coverArtUrl: result.coverArtUrl || await findFallbackCoverArt({
+        recording: result.recording,
+        musicBrainzRecording,
+        releaseCandidates,
+        logger,
+      }),
     };
   } catch (error) {
     logger.warn(`Could not enrich Shazam result with MusicBrainz: ${error.message}`);
@@ -656,6 +749,12 @@ export async function identifyByShazam({
       coverArtUrl: trackInfo.images?.coverart || null,
       shazamData: shazamResult,
     };
+
+    result.coverArtUrl ||= await findITunesCoverArt({
+      recording: result.recording,
+      album: albumTitle,
+      logger,
+    });
 
     const enrichedResult = await enrichShazamResultWithMusicBrainz(result, musicBrainzUserAgent, logger);
 
