@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url';
 import { pipeline as streamPipeline } from 'stream';
 // Import Last.fm service
 import { scrobbleTrack, isLastFmConfigured } from './lastfm-service.js';
+import { PLACEHOLDER_FILE, PLACEHOLDER_PATH, withPlaceholder } from "./placeholder.js";
 import { identifyByFingerprint, identifyByMetadata, identifyByShazam } from "./recognition-service.js";
 import {
   applyDetectionToRecordContext,
@@ -319,7 +320,11 @@ fastify.get("/api/health", async () => ({
   auth_required_for_writes: Boolean(SHARED_TOKEN),
 }));
 
-fastify.get("/api/now_playing", async () => getNowPlayingState());
+fastify.get("/api/now_playing", async (req) => withPlaceholder(getNowPlayingState(), req.headers));
+
+const placeholder = fs.readFileSync(PLACEHOLDER_FILE);
+fastify.get(PLACEHOLDER_PATH, async (req, reply) =>
+  reply.type("image/webp").header("Cache-Control", "public, max-age=86400").send(placeholder));
 
 fastify.post("/api/clear_now_playing", async (req, reply) => {
   if (!requireSharedToken(req, reply)) return;
