@@ -1,0 +1,42 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # same as the image
+      - name: Server tests
+        working-directory: api
+        run: npm ci && npm test
+      - name: Page builds
+        working-directory: web
+        run: npm ci && npm run build
+
+  image:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image builds, starts and serves the page
+        run: |
+          docker build -f Dockerfile.prod -t vinylbuddy:test .
+          docker run -d --name vinylbuddy -p 3000:3000 vinylbuddy:test
+          for attempt in $(seq 20); do
+            curl -fsS localhost:3000/api/health && break
+            sleep 1
+          done
+          curl -fsS localhost:3000/api/activity
+          curl -fsS localhost:3000/ | grep -q '<div id="root">'
+      - if: failure()
+        run: docker logs vinylbuddy
