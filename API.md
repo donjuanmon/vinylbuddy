@@ -159,8 +159,8 @@ For clips that the listener doesn't upload. JSON: `outcome` (`quiet` or `capture
 
 ## Records picked by hand
 
-- `GET /api/albums?q=<text>`: album search (iTunes)
-- `POST /api/record`: JSON with `title`, `artist` and optionally `year` and `image_url` (Apple's picture server only). Answers 409 when no record is playing. The pick lasts until the record stops or something else plays.
+- `GET /api/albums?q=<text>`: album search (iTunes, and vinyl on Discogs when `DISCOGS_TOKEN` is set)
+- `POST /api/record`: JSON with `title`, `artist` and optionally `year` and `image_url` (a picture from Apple's or Discogs' server; Discogs covers are copied to `covers` in `DATA_DIR`). Answers 409 when no record is playing. The pick lasts until the record stops or something else plays.
 - `DELETE /api/record`: takes the pick back
 
 With a pick, `/api/now_playing` has the source `manual`. An unrecognized record without a pick has the source `unknown`, the title `Unknown record` and the picture of a spinning record.

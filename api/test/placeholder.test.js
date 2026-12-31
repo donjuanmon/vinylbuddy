@@ -11,6 +11,11 @@ test("a song without cover art gets the spinning record, at the address the clie
   assert.equal(song.image_url, null, "the state itself doesn't change");
 });
 
+test("a cover kept by this server gets a full address", () => {
+  const song = { state: "playing", image_url: "/api/covers/a.jpg" };
+  assert.equal(withPlaceholder(song, headers).image_url, "https://records.example/api/covers/a.jpg");
+});
+
 test("a real cover stays, and nothing is added while no record plays", () => {
   const song = { state: "playing", image_url: "https://covers.example/a.jpg" };
   assert.equal(withPlaceholder(song, headers), song);

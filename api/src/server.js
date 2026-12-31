@@ -12,7 +12,7 @@ import { pipeline as streamPipeline } from 'stream';
 // Import Last.fm service
 import { scrobbleTrack, isLastFmConfigured } from './lastfm-service.js';
 import { Activity, outcomeOf, trackOf } from "./activity.js";
-import { readRecord, searchAlbums } from "./albums.js";
+import { COVER_PATH, coverFile, keepCover, readRecord, searchAlbums } from "./albums.js";
 import { PLACEHOLDER_FILE, PLACEHOLDER_PATH, withPlaceholder } from "./placeholder.js";
 import { identifyByFingerprint, identifyByMetadata, identifyByShazam } from "./recognition-service.js";
 import {
@@ -74,6 +74,8 @@ const nowPlayingState = {
 const recordContextState = createEmptyRecordContext();
 // /app/uploads in the image, which the compose files already mount from the host
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "uploads");
+const COVERS_DIR = path.join(DATA_DIR, "covers");
+const DISCOGS_TOKEN = process.env.DISCOGS_TOKEN || "";
 const activity = new Activity({ file: path.join(DATA_DIR, "history.json"), logger: fastify.log });
 
 function resetNowPlaying(updatedAt = null) {
@@ -399,6 +401,7 @@ fastify.get("/api/activity", async (req) => ({
   status: activity.status(),
   can_pick: activity.canPick(),
   picks: activity.picks,
+  discogs: Boolean(DISCOGS_TOKEN),
   now_playing: withPlaceholder(getNowPlayingState(), req.headers),
   clips: activity.recentClips(60 * 60_000),
   plays: activity.recentPlays(40),
@@ -431,7 +434,7 @@ fastify.get("/api/albums", {
   const term = String(req.query.q || "").trim().slice(0, 100);
   if (!term) return { albums: [] };
   try {
-    return { albums: await searchAlbums(term) };
+    return { albums: await searchAlbums(term, { discogsToken: DISCOGS_TOKEN, logger: fastify.log }) };
   } catch (error) {
     fastify.log.warn(`Album search failed: ${error.message}`);
     return reply.code(502).send({ error: "The album search didn't answer" });
@@ -443,9 +446,16 @@ fastify.post("/api/record", async (req, reply) => {
   const record = readRecord(req.body);
   if (!record) return reply.code(400).send({ error: "title and artist are required" });
   if (!activity.canPick()) return reply.code(409).send({ error: "No record is playing" });
-  activity.pick(record);
+  activity.pick(await keepCover(record, COVERS_DIR, fastify.log));
   showUnrecognized();
   return { ok: true };
+});
+
+fastify.get(`${COVER_PATH}:name`, async (req, reply) => {
+  const cover = coverFile(req.params.name, COVERS_DIR);
+  if (!cover || !fs.existsSync(cover.file)) return reply.code(404).send({ error: "Not found" });
+  return reply.type(cover.type).header("Cache-Control", "public, max-age=31536000, immutable")
+    .send(await fs.promises.readFile(cover.file));
 });
 
 fastify.delete("/api/record", async (req, reply) => {
