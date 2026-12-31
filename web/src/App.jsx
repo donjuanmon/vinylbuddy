@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
+import Cover from "./Cover";
+import RecordPicker from "./RecordPicker";
 import { ago, clock, dayName, decibels, describe, describeClip, minutes } from "./describe";
 
 const POLL_INTERVAL_MS = 5000;
@@ -82,13 +84,13 @@ function LastHour({ clips, now }) {
 function Play({ play }) {
   return (
     <li className={play.unknown ? "play unknown" : "play"}>
-      {play.image_url ? <img src={play.image_url} alt="" loading="lazy" /> : <span className="thumb">{play.unknown ? "?" : ""}</span>}
+      <Cover src={play.image_url}>{play.unknown ? "?" : ""}</Cover>
       <div className="play-text">
         <strong>{play.unknown ? "Not recognized" : play.title}</strong>
         <span>
           {play.unknown
             ? `${play.tries} tries over ${minutes(play.last_at - play.first_at)}`
-            : [play.artist, play.album !== play.title && play.album].filter(Boolean).join(" · ")}
+            : [play.artist, play.album !== play.title && play.album, play.picked && "picked by hand"].filter(Boolean).join(" · ")}
         </span>
       </div>
       <time dateTime={new Date(play.first_at).toISOString()}>{clock(play.first_at)}</time>
@@ -177,7 +179,7 @@ export default function App() {
     : data.now_playing;
   const words = describe(status, now);
   const unknown = status.code === "unknown";
-  const playing = song.state === "playing" && !unknown;
+  const playing = song.state === "playing" && song.source !== "unknown" && !unknown;
   const next = song.record_context?.expected_next_track?.title;
   const lastSong = plays.find((play) => !play.unknown);
 
@@ -214,6 +216,7 @@ export default function App() {
             <p>{words.text}</p>
             {words.hint && <p className="fine">{words.hint}</p>}
           </div>
+          {data.can_pick && <RecordPicker status={status} picks={data.picks} onChange={refresh} />}
           <Level status={status} />
         </div>
         <div className="past">

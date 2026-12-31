@@ -143,6 +143,7 @@ Everything the web page shows: `status` (see below), `now_playing`, the `clips` 
 - `playing`: the last clip matched
 - `searching`: music, but the last one to three clips had no match
 - `unknown`: music that Shazam doesn't recognize, with `tries` and `since`
+- `picked`: music, and somebody picked the record on the page
 - `quiet`: a short silence, `stopped`: about two minutes of it
 - `capture_error`: the listener can't record, `lookup_error`: Shazam can't be reached
 - `offline`: no clip for three minutes, `waiting`: no clip ever
@@ -154,5 +155,13 @@ Older plays, newest first. A stretch that wasn't recognized has `unknown: true` 
 ## `POST /api/listener_report`
 
 For clips that the listener doesn't upload. JSON: `outcome` (`quiet` or `capture_error`), and optionally `level`, `threshold` and `error`. Uploads carry the same numbers in the headers `x-vinylbuddy-level` and `x-vinylbuddy-threshold`. Needs the shared token when one is set.
+
+## Records picked by hand
+
+- `GET /api/albums?q=<text>`: album search (iTunes)
+- `POST /api/record`: JSON with `title`, `artist` and optionally `year` and `image_url` (Apple's picture server only). Answers 409 when no record is playing. The pick lasts until the record stops or something else plays.
+- `DELETE /api/record`: takes the pick back
+
+`/api/now_playing` then has the source `manual`. An unrecognized record without a pick has the source `unknown`, the title `Unknown record` and the picture of a spinning record.
 
 The history is saved in `history.json` in `DATA_DIR` (default `/app/uploads` in the image).

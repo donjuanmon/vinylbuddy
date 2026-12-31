@@ -90,3 +90,78 @@ test("the history survives a restart, and a broken file is kept aside", async (t
   assert.equal(listen({ file }).activity.plays.length, 0);
   assert.equal(fs.readFileSync(`${file}.broken`, "utf8"), "{oops");
 });
+
+const CORD = { title: "The Silver Cord", artist: "King Gizzard & The Lizard Wizard", year: "2023", image_url: "https://a.mzstatic.com/c.jpg" };
+
+test("misses in the middle of a known record keep the last song for longer", () => {
+  const { activity, feed } = listen();
+  feed("match", 1, { track: SADIE });
+  feed("miss", 9);
+  assert.equal(activity.status().code, "searching");
+  feed("miss", 1);
+  assert.equal(activity.status().code, "unknown");
+});
+
+test("a picked record names the unknown stretch and stays until it stops", () => {
+  const { activity, feed } = listen();
+  feed("miss", 6);
+  activity.pick(CORD);
+  feed("miss", 20);
+  feed("quiet", 3);
+  feed("miss", 5);
+  assert.equal(activity.status().code, "picked");
+  assert.equal(activity.plays.length, 1);
+  assert.deepEqual([activity.plays[0].title, activity.plays[0].picked], ["The Silver Cord", true]);
+  feed("quiet", 4);
+  assert.equal(activity.picked, null);
+  feed("miss", 4);
+  assert.equal(activity.status().code, "unknown");
+  assert.equal(activity.plays.length, 2);
+  assert.deepEqual(activity.picks, [CORD], "remembered for next time");
+});
+
+test("another artist ends the pick after a quiet moment, or after three matches", () => {
+  const { activity, feed } = listen();
+  feed("miss", 4);
+  activity.pick(CORD);
+  feed("match", 5, { track: { title: "Theia", artist: "King Gizzard & the Lizard Wizard" } });
+  feed("match", 2, { track: SADIE });
+  assert.ok(activity.picked, "two strange matches can be mistakes");
+  feed("match", 1, { track: SADIE });
+  assert.equal(activity.picked, null);
+  assert.equal(activity.plays.at(-1).title, "Sexy Sadie");
+  activity.pick(CORD);
+  feed("quiet", 1);
+  feed("match", 1, { track: BLUES });
+  assert.equal(activity.picked, null);
+});
+
+test("a wrong pick can be taken back or changed", () => {
+  const { activity, feed } = listen();
+  feed("miss", 6);
+  activity.pick({ ...CORD, title: "Butterfly 3000" });
+  activity.pick(CORD);
+  assert.deepEqual(activity.plays.map((play) => play.title), ["The Silver Cord"]);
+  activity.unpick();
+  assert.deepEqual([activity.plays[0].unknown, activity.plays[0].tries], [true, 6]);
+  assert.deepEqual(activity.picks.map((pick) => pick.title), ["Butterfly 3000"]);
+});
+
+test("a restart shows the last song again, but not after the record stopped", () => {
+  const { activity, feed } = listen();
+  assert.equal(activity.resumable(), null);
+  feed("match", 1, { track: SADIE });
+  feed("miss", 2);
+  assert.equal(activity.resumable().title, "Sexy Sadie");
+  feed("quiet", 4);
+  assert.equal(activity.resumable(), null);
+});
+
+test("nothing can be picked when no record plays", () => {
+  const { activity, feed } = listen();
+  assert.equal(activity.canPick(), false);
+  feed("miss", 1);
+  assert.equal(activity.canPick(), true);
+  feed("quiet", 4);
+  assert.equal(activity.canPick(), false);
+});
