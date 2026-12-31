@@ -28,7 +28,7 @@ function Records({ records, onPick, busy }) {
   );
 }
 
-export default function RecordPicker({ status, picks, onChange }) {
+export default function RecordPicker({ status, picks, discogs, onChange }) {
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState("");
   const [found, setFound] = useState(null);
@@ -97,7 +97,8 @@ export default function RecordPicker({ status, picks, onChange }) {
       {problem && <p role="alert">{problem}</p>}
       {found && (found.length
         ? <Records records={found} onPick={pick} busy={busy} />
-        : <p className="fine">No albums found. Try fewer words.</p>)}
+        : <p className="fine">No albums found. Try fewer words{discogs ? "" : ", or set DISCOGS_TOKEN on the server to search Discogs too"}.</p>)}
+      {found?.length > 0 && <p className="fine">From Apple Music{discogs ? " and Discogs" : ""}. Not there? Try only the band or the title.</p>}
       {!found && picks.length > 0 && (
         <div>
           <h3>Picked before</h3>

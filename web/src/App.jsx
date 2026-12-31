@@ -216,7 +216,7 @@ export default function App() {
             <p>{words.text}</p>
             {words.hint && <p className="fine">{words.hint}</p>}
           </div>
-          {data.can_pick && <RecordPicker status={status} picks={data.picks} onChange={refresh} />}
+          {data.can_pick && <RecordPicker status={status} picks={data.picks} discogs={data.discogs} onChange={refresh} />}
           <Level status={status} />
         </div>
         <div className="past">
