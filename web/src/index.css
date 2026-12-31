@@ -152,7 +152,7 @@ h3 { font-size: 0.9375rem; font-weight: 600; color: var(--dust); margin: 20px 0 
 .hour { display: block; width: 100%; height: 96px; border-bottom: 1px solid var(--line); touch-action: pan-y; cursor: crosshair; }
 .hour line { stroke: var(--line); vector-effect: non-scaling-stroke; opacity: 0.6; }
 .hour rect.match { fill: var(--green); }
-.hour rect.miss { fill: var(--coral); }
+.hour rect.miss, .hour rect.doubtful { fill: var(--coral); }
 .hour rect.quiet { fill: var(--dust); }
 .hour rect.capture_error, .hour rect.lookup_error { fill: var(--red); }
 .hour rect.picked { fill: var(--paper); }

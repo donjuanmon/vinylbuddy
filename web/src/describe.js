@@ -77,6 +77,7 @@ export function describe(status, now) {
 }
 
 const OUTCOME_WORDS = {
+  doubtful: "Ignored a single match",
   miss: "No match",
   quiet: "Quiet",
   capture_error: "Couldn't record",
@@ -84,7 +85,7 @@ const OUTCOME_WORDS = {
 };
 
 export function describeClip(clip) {
-  const what = clip.outcome === "match" ? `${clip.title}, ${clip.artist}` : OUTCOME_WORDS[clip.outcome];
+  const what = clip.outcome === "doubtful" ? `${OUTCOME_WORDS.doubtful} (${clip.title}, ${clip.artist})` : clip.outcome === "match" ? `${clip.title}, ${clip.artist}` : OUTCOME_WORDS[clip.outcome];
   const level = clip.level === null ? "" : clip.level === 0 ? " · silent" : ` · ${decibels(clip.level)} dB`;
   return `${clock(clip.at)} · ${what}${level}`;
 }

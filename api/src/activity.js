@@ -11,6 +11,9 @@ const MISSES_FOR_UNKNOWN = 4;
 // are the same record (an extended mix, a noisy part), and this many mean that the song is over.
 const QUIET_CLIPS_FOR_CHANGE = 2;
 const MISSES_FOR_LOST_SONG = 10;
+// On the same record, or an unknown one, another artist has to match twice within this time. Shazam sometimes hears a
+// stray song in music that it doesn't know.
+const CONFIRM_WITHIN_MS = 6 * 60_000;
 // Clips further apart than this say nothing about each other
 const MAX_CLIP_GAP_MS = 10 * 60_000;
 // A record picked by hand ends when something else matches this many times
@@ -115,6 +118,8 @@ export class Activity {
     if (track) Object.assign(clip, { title: track.title, artist: track.artist });
     if (error) clip.error = String(error).slice(0, 200);
 
+    if (outcome === "match" && !this.picked && !this.isTrusted(clip)) clip.outcome = "doubtful";
+
     if (fromListener) this.lastSeen = at;
     this.threshold = toNumber(threshold) ?? this.threshold;
     this.clips.push(clip);
@@ -124,6 +129,17 @@ export class Activity {
     else this.updatePlays(clip, track);
     if (outcome !== "quiet") this.save(); // a silent night doesn't need a write every 30 s
     return clip;
+  }
+
+  /** Whether to believe a match. Called before the clip is added. */
+  isTrusted(clip) {
+    const { sameRecord, unknown, lastMatch } = this.missesInARow();
+    if (!unknown && (!sameRecord || sameArtist(lastMatch.artist, clip.artist))) return true;
+    const earlier = this.clips.findLast((old) => old.outcome === "match" || old.outcome === "doubtful");
+    if (earlier?.outcome !== "doubtful" || !sameArtist(earlier.artist, clip.artist)
+      || clip.at - earlier.at > CONFIRM_WITHIN_MS) return false;
+    earlier.outcome = "match"; // the second match confirms the first
+    return true;
   }
 
   /** A picked record stays until it stops, or until something else clearly plays. */
@@ -220,20 +236,21 @@ export class Activity {
     const misses = [];
     let quiet = 0;
     let changed = false;
-    let sameRecord = false;
+    let lastMatch = null;
     for (let i = this.clips.length - 1; i >= 0; i -= 1) {
       const { at, outcome } = this.clips[i];
       if (i + 1 < this.clips.length && this.clips[i + 1].at - at > MAX_CLIP_GAP_MS) break;
       if (outcome === "match") {
-        sameRecord = !changed;
+        lastMatch = this.clips[i];
         break;
       }
       quiet = outcome === "quiet" ? quiet + 1 : 0;
       changed ||= quiet >= QUIET_CLIPS_FOR_CHANGE;
       if (quiet >= QUIET_CLIPS_FOR_STOP) break;
-      if (outcome === "miss") misses.unshift(this.clips[i]);
+      if (outcome === "miss" || outcome === "doubtful") misses.unshift(this.clips[i]);
     }
-    return { clips: misses, sameRecord, unknown: !sameRecord && misses.length >= MISSES_FOR_UNKNOWN };
+    const sameRecord = Boolean(lastMatch) && !changed;
+    return { clips: misses, lastMatch, sameRecord, unknown: !sameRecord && misses.length >= MISSES_FOR_UNKNOWN };
   }
 
   quietInARow() {
@@ -258,7 +275,7 @@ export class Activity {
     if (last.outcome === "lookup_error") return { ...base, code: "lookup_error", error: last.error };
     if (this.picked && last.outcome !== "quiet") return { ...base, code: "picked" };
     if (last.outcome === "match") return { ...base, code: "playing" };
-    if (last.outcome === "miss") {
+    if (last.outcome === "miss" || last.outcome === "doubtful") {
       const { clips: misses, sameRecord, unknown } = this.missesInARow();
       const lost = sameRecord && misses.length >= MISSES_FOR_LOST_SONG;
       return {
