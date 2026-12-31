@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url';
 import { pipeline as streamPipeline } from 'stream';
 // Import Last.fm service
 import { scrobbleTrack, isLastFmConfigured } from './lastfm-service.js';
+import { Activity, outcomeOf, trackOf } from "./activity.js";
 import { PLACEHOLDER_FILE, PLACEHOLDER_PATH, withPlaceholder } from "./placeholder.js";
 import { identifyByFingerprint, identifyByMetadata, identifyByShazam } from "./recognition-service.js";
 import {
@@ -70,6 +71,9 @@ const nowPlayingState = {
   updated_at: null,
 };
 const recordContextState = createEmptyRecordContext();
+// /app/uploads in the image, which the compose files already mount from the host
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "uploads");
+const activity = new Activity({ file: path.join(DATA_DIR, "history.json"), logger: fastify.log });
 
 function resetNowPlaying(updatedAt = null) {
   nowPlayingState.state = "idle";
@@ -257,6 +261,18 @@ function logRecognitionResult(result) {
   }, "Recognition failed");
 }
 
+function recordActivity(req, result) {
+  const level = req.headers["x-vinylbuddy-level"];
+  activity.add({
+    outcome: outcomeOf(result),
+    level,
+    threshold: req.headers["x-vinylbuddy-threshold"],
+    track: trackOf(result),
+    error: result?.success ? null : result?.error,
+    fromListener: level !== undefined,
+  });
+}
+
 function getNowPlayingState() {
   if (!nowPlayingState.updated_at) {
     return {
@@ -321,6 +337,32 @@ fastify.get("/api/health", async () => ({
 }));
 
 fastify.get("/api/now_playing", async (req) => withPlaceholder(getNowPlayingState(), req.headers));
+
+// Everything the page shows, in one request
+fastify.get("/api/activity", async (req) => ({
+  now: Date.now(),
+  status: activity.status(),
+  now_playing: withPlaceholder(getNowPlayingState(), req.headers),
+  clips: activity.recentClips(60 * 60_000),
+  plays: activity.recentPlays(40),
+}));
+
+fastify.get("/api/plays", async (req) => {
+  const before = Number(req.query.before) || Infinity;
+  const limit = Math.min(Math.max(Number(req.query.limit) || 40, 1), 200);
+  return { plays: activity.recentPlays(limit, before) };
+});
+
+// The listener reports the clips that it doesn't upload: quiet ones and failed recordings
+fastify.post("/api/listener_report", async (req, reply) => {
+  if (!requireSharedToken(req, reply)) return;
+  const { outcome, level, threshold, error } = req.body || {};
+  if (outcome !== "quiet" && outcome !== "capture_error") {
+    return reply.code(400).send({ error: "outcome must be quiet or capture_error" });
+  }
+  activity.add({ outcome, level, threshold, error });
+  return { ok: true };
+});
 
 const placeholder = fs.readFileSync(PLACEHOLDER_FILE);
 fastify.get(PLACEHOLDER_PATH, async (req, reply) =>
@@ -567,6 +609,7 @@ fastify.post("/api/identify-shazam", heavyRouteConfig, async (req, reply) => {
 
     await cleanupFiles([filepath, ...cleanupPaths]);
     logRecognitionResult(result);
+    recordActivity(req, result);
     updateNowPlaying(result);
     updateRecordContext(result);
     return result;
@@ -612,6 +655,7 @@ fastify.post("/api/identify-enhanced", heavyRouteConfig, async (req, reply) => {
 
     await cleanupFiles([filepath, ...cleanupPaths]);
     logRecognitionResult(result);
+    recordActivity(req, result);
     updateNowPlaying(result);
     updateRecordContext(result);
     return result;

@@ -133,3 +133,26 @@ Read-only endpoints such as `GET /api/health` and `GET /api/now_playing` remain 
 - `NOW_PLAYING_RESET_AFTER_MS`: How long now-playing data remains in the `playing` state before resetting to `idle`. Defaults to `900000`.
 - `UPLOADS_DIR`: Temporary upload and processing directory. Defaults to `api/src/uploads` in local runs and can be set to `/app/uploads` in containers.
 - `VINYLBUDDY_SHARED_TOKEN`: Optional shared token for write and recognition endpoints.
+
+## `GET /api/activity`
+
+Everything the web page shows: `status` (see below), `now_playing`, the `clips` of the last hour and the 40 latest `plays`. Times are Unix milliseconds.
+
+`status.code` is one of:
+
+- `playing`: the last clip matched
+- `searching`: music, but the last one to three clips had no match
+- `unknown`: music that Shazam doesn't recognize, with `tries` and `since`
+- `quiet`: a short silence, `stopped`: about two minutes of it
+- `capture_error`: the listener can't record, `lookup_error`: Shazam can't be reached
+- `offline`: no clip for three minutes, `waiting`: no clip ever
+
+## `GET /api/plays?before=<ms>&limit=<1-200>`
+
+Older plays, newest first. A stretch that wasn't recognized has `unknown: true` and `tries`.
+
+## `POST /api/listener_report`
+
+For clips that the listener doesn't upload. JSON: `outcome` (`quiet` or `capture_error`), and optionally `level`, `threshold` and `error`. Uploads carry the same numbers in the headers `x-vinylbuddy-level` and `x-vinylbuddy-threshold`. Needs the shared token when one is set.
+
+The history is saved in `history.json` in `DATA_DIR` (default `/app/uploads` in the image).
