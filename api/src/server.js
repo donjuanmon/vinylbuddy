@@ -12,6 +12,7 @@ import { pipeline as streamPipeline } from 'stream';
 // Import Last.fm service
 import { scrobbleTrack, isLastFmConfigured } from './lastfm-service.js';
 import { Activity, outcomeOf, trackOf } from "./activity.js";
+import { readRecord, searchAlbums } from "./albums.js";
 import { PLACEHOLDER_FILE, PLACEHOLDER_PATH, withPlaceholder } from "./placeholder.js";
 import { identifyByFingerprint, identifyByMetadata, identifyByShazam } from "./recognition-service.js";
 import {
@@ -273,6 +274,37 @@ function recordActivity(req, result) {
   });
 }
 
+// Shows a record picked by hand, or that an unknown one is playing. The consumers (Home Assistant,
+// the Tuneshine) see both as playing. Returns whether it took over from the recognized song.
+function showUnrecognized(result = null) {
+  const { picked } = activity;
+  const code = activity.status().code;
+  const source = picked ? "manual" : code === "unknown" ? "unknown" : null;
+  if (!source) return false;
+
+  const song = picked && result?.success ? result.recording?.title : null;
+  resetRecordContext(recordContextState);
+  Object.assign(nowPlayingState, {
+    state: "playing",
+    title: song || picked?.title || "Unknown record",
+    artist: picked?.artist || null,
+    album: picked?.title || null,
+    album_year: picked?.year || null,
+    duration: null,
+    image_url: picked?.image_url || null,
+    source,
+    updated_at: new Date().toISOString(),
+  });
+  return true;
+}
+
+function applyShazamResult(req, result) {
+  recordActivity(req, result);
+  if (showUnrecognized(result)) return;
+  updateNowPlaying(result);
+  updateRecordContext(result);
+}
+
 function getNowPlayingState() {
   if (!nowPlayingState.updated_at) {
     return {
@@ -290,6 +322,20 @@ function getNowPlayingState() {
     ...nowPlayingState,
     record_context: getPublicRecordContext(recordContextState),
   };
+}
+
+// A restart, such as an update, shouldn't blank the display in the middle of a record
+function resumeAfterRestart() {
+  if (showUnrecognized()) return;
+  const song = activity.resumable();
+  if (!song) return;
+  updateNowPlaying({
+    success: true,
+    method: "shazam",
+    recording: { title: song.title, artist: song.artist },
+    release: { title: song.album },
+    coverArtUrl: song.image_url,
+  });
 }
 
 // Register JSON body parser
@@ -342,6 +388,8 @@ fastify.get("/api/now_playing", async (req) => withPlaceholder(getNowPlayingStat
 fastify.get("/api/activity", async (req) => ({
   now: Date.now(),
   status: activity.status(),
+  can_pick: activity.canPick(),
+  picks: activity.picks,
   now_playing: withPlaceholder(getNowPlayingState(), req.headers),
   clips: activity.recentClips(60 * 60_000),
   plays: activity.recentPlays(40),
@@ -361,6 +409,41 @@ fastify.post("/api/listener_report", async (req, reply) => {
     return reply.code(400).send({ error: "outcome must be quiet or capture_error" });
   }
   activity.add({ outcome, level, threshold, error });
+  // The listener clears what it matched itself, but it doesn't know about these two
+  if (activity.status().code === "stopped" && ["manual", "unknown"].includes(nowPlayingState.source)) {
+    resetPlaybackState(new Date().toISOString());
+  }
+  return { ok: true };
+});
+
+fastify.get("/api/albums", {
+  config: { rateLimit: { max: 20, timeWindow: "1 minute" } }, // Apple allows about 20 a minute
+}, async (req, reply) => {
+  const term = String(req.query.q || "").trim().slice(0, 100);
+  if (!term) return { albums: [] };
+  try {
+    return { albums: await searchAlbums(term) };
+  } catch (error) {
+    fastify.log.warn(`Album search failed: ${error.message}`);
+    return reply.code(502).send({ error: "The album search didn't answer" });
+  }
+});
+
+fastify.post("/api/record", async (req, reply) => {
+  if (!requireSharedToken(req, reply)) return;
+  const record = readRecord(req.body);
+  if (!record) return reply.code(400).send({ error: "title and artist are required" });
+  if (!activity.canPick()) return reply.code(409).send({ error: "No record is playing" });
+  activity.pick(record);
+  showUnrecognized();
+  return { ok: true };
+});
+
+fastify.delete("/api/record", async (req, reply) => {
+  if (!requireSharedToken(req, reply)) return;
+  const { picked } = activity;
+  activity.unpick();
+  if (picked && !showUnrecognized()) resetPlaybackState(new Date().toISOString());
   return { ok: true };
 });
 
@@ -609,9 +692,7 @@ fastify.post("/api/identify-shazam", heavyRouteConfig, async (req, reply) => {
 
     await cleanupFiles([filepath, ...cleanupPaths]);
     logRecognitionResult(result);
-    recordActivity(req, result);
-    updateNowPlaying(result);
-    updateRecordContext(result);
+    applyShazamResult(req, result);
     return result;
   } catch (error) {
     fastify.log.error(`Server error: ${error.message}`);
@@ -655,9 +736,7 @@ fastify.post("/api/identify-enhanced", heavyRouteConfig, async (req, reply) => {
 
     await cleanupFiles([filepath, ...cleanupPaths]);
     logRecognitionResult(result);
-    recordActivity(req, result);
-    updateNowPlaying(result);
-    updateRecordContext(result);
+    applyShazamResult(req, result);
     return result;
     
   } catch (error) {
@@ -740,6 +819,7 @@ fastify.setNotFoundHandler((req, res) => {
 
 const start = async () => {
   try {
+    resumeAfterRestart();
     await fastify.listen({ host: "0.0.0.0", port: PORT });
     console.log(`API server listening on port ${PORT}`);
   } catch (err) {

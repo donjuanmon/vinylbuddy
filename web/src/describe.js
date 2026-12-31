@@ -28,6 +28,8 @@ export function describe(status, now) {
   switch (code) {
     case "playing":
       return { tone: "good", short: "Recognized", text: `Shazam matched this ${ago(now - heard)}.` };
+    case "picked":
+      return { tone: "good", short: "Picked by hand", text: "Showing the record you picked until it stops or another one plays." };
     case "searching":
       return { tone: "busy", short: "No match yet", text: `Hearing music, ${tries(status.tries)} without a match so far.` };
     case "unknown":
