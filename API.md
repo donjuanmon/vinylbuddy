@@ -143,6 +143,7 @@ Everything the web page shows: `status` (see below), `now_playing`, the `clips` 
 - `playing`: the last clip matched
 - `searching`: music, but the last one to three clips had no match
 - `unknown`: music that Shazam doesn't recognize, with `tries` and `since`
+- `same_record`: ten or more misses after a match, but no silence long enough to change the record
 - `picked`: music, and somebody picked the record on the page
 - `quiet`: a short silence, `stopped`: about two minutes of it
 - `capture_error`: the listener can't record, `lookup_error`: Shazam can't be reached
@@ -162,6 +163,8 @@ For clips that the listener doesn't upload. JSON: `outcome` (`quiet` or `capture
 - `POST /api/record`: JSON with `title`, `artist` and optionally `year` and `image_url` (Apple's picture server only). Answers 409 when no record is playing. The pick lasts until the record stops or something else plays.
 - `DELETE /api/record`: takes the pick back
 
-`/api/now_playing` then has the source `manual`. An unrecognized record without a pick has the source `unknown`, the title `Unknown record` and the picture of a spinning record.
+With a pick, `/api/now_playing` has the source `manual`. An unrecognized record without a pick has the source `unknown`, the title `Unknown record` and the picture of a spinning record.
+
+A record that matched before stays in `/api/now_playing` until it stops or is changed; after ten misses the title is the album and the source `same_record`.
 
 The history is saved in `history.json` in `DATA_DIR` (default `/app/uploads` in the image).

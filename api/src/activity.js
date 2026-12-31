@@ -7,9 +7,12 @@ const MAX_PLAYS = 2000;
 const OFFLINE_AFTER_MS = 180_000;
 // Single misses happen between songs, so a stretch only counts as unknown after a few.
 const MISSES_FOR_UNKNOWN = 4;
-// Songs that Shazam misses in the middle of a known record are common. Without a quiet moment
-// for changing the record, keep the last song longer.
-const MISSES_FOR_UNKNOWN_SAME_RECORD = 10;
+// Nobody changes a record without a silence of at least two clips. Until then, misses after a match
+// are the same record (an extended mix, a noisy part), and this many mean that the song is over.
+const QUIET_CLIPS_FOR_CHANGE = 2;
+const MISSES_FOR_LOST_SONG = 10;
+// Clips further apart than this say nothing about each other
+const MAX_CLIP_GAP_MS = 10 * 60_000;
 // A record picked by hand ends when something else matches this many times
 const OTHER_MATCHES_TO_UNPICK = 3;
 const PICK_LASTS_MS = 15 * 60_000;
@@ -127,8 +130,9 @@ export class Activity {
   updatePick(clip, track) {
     if (!this.picked) return;
     if (clip.outcome === "quiet") {
-      this.picked.quiet = true;
-      if (this.quietInARow() >= QUIET_CLIPS_FOR_STOP) this.picked = null;
+      const quiet = this.quietInARow();
+      if (quiet >= QUIET_CLIPS_FOR_CHANGE) this.picked.quiet = true;
+      if (quiet >= QUIET_CLIPS_FOR_STOP) this.picked = null;
     } else if (clip.outcome === "match") {
       if (sameArtist(track.artist, this.picked.artist)) {
         this.picked.others = 0;
@@ -209,26 +213,27 @@ export class Activity {
   }
 
   /**
-   * The misses since the last match or stop, and whether they are enough to call the record
-   * unknown. Short quiet moments and errors don't end the row.
+   * The misses since the last match or stop. `sameRecord` tells that they follow a match without a
+   * silence long enough to change the record; otherwise enough of them make the record unknown.
    */
   missesInARow() {
     const misses = [];
     let quiet = 0;
-    let hadQuiet = false;
-    let needed = MISSES_FOR_UNKNOWN;
+    let changed = false;
+    let sameRecord = false;
     for (let i = this.clips.length - 1; i >= 0; i -= 1) {
-      const { outcome } = this.clips[i];
+      const { at, outcome } = this.clips[i];
+      if (i + 1 < this.clips.length && this.clips[i + 1].at - at > MAX_CLIP_GAP_MS) break;
       if (outcome === "match") {
-        if (!hadQuiet) needed = MISSES_FOR_UNKNOWN_SAME_RECORD;
+        sameRecord = !changed;
         break;
       }
       quiet = outcome === "quiet" ? quiet + 1 : 0;
-      hadQuiet ||= quiet > 0;
+      changed ||= quiet >= QUIET_CLIPS_FOR_CHANGE;
       if (quiet >= QUIET_CLIPS_FOR_STOP) break;
       if (outcome === "miss") misses.unshift(this.clips[i]);
     }
-    return { clips: misses, unknown: misses.length >= needed };
+    return { clips: misses, sameRecord, unknown: !sameRecord && misses.length >= MISSES_FOR_UNKNOWN };
   }
 
   quietInARow() {
@@ -254,10 +259,11 @@ export class Activity {
     if (this.picked && last.outcome !== "quiet") return { ...base, code: "picked" };
     if (last.outcome === "match") return { ...base, code: "playing" };
     if (last.outcome === "miss") {
-      const { clips: misses, unknown } = this.missesInARow();
+      const { clips: misses, sameRecord, unknown } = this.missesInARow();
+      const lost = sameRecord && misses.length >= MISSES_FOR_LOST_SONG;
       return {
         ...base,
-        code: unknown ? "unknown" : "searching",
+        code: unknown ? "unknown" : lost ? "same_record" : "searching",
         since: misses[0].at,
         tries: misses.length,
       };
@@ -270,12 +276,11 @@ export class Activity {
     };
   }
 
-  /** The song or record to show again after a restart, or null when nothing was playing. */
-  resumable() {
-    if (!["playing", "searching", "quiet", "picked"].includes(this.status().code)) return null;
-    if (this.picked) return null; // shown as a pick instead
-    const last = this.plays.at(-1);
-    return last && !last.unknown && !last.picked && this.now() - last.last_at < PICK_LASTS_MS ? last : null;
+  /** The last song, while its record still plays. Null after a stop or a change, or with a pick. */
+  currentSong() {
+    const playing = ["playing", "searching", "same_record", "quiet"].includes(this.status().code);
+    if (!playing || this.picked || !this.missesInARow().sameRecord) return null;
+    return this.plays.findLast((play) => !play.unknown && !play.picked) || null;
   }
 
   recentClips(windowMs) {

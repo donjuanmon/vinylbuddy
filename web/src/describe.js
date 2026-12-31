@@ -30,6 +30,13 @@ export function describe(status, now) {
       return { tone: "good", short: "Recognized", text: `Shazam matched this ${ago(now - heard)}.` };
     case "picked":
       return { tone: "good", short: "Picked by hand", text: "Showing the record you picked until it stops or another one plays." };
+    case "same_record":
+      return {
+        tone: "busy",
+        short: "Same record",
+        text: `No match in the last ${tries(status.tries)}, but the record hasn't been changed, so this stays up.`,
+        hint: "Extended mixes and long instrumental parts do this.",
+      };
     case "searching":
       return { tone: "busy", short: "No match yet", text: `Hearing music, ${tries(status.tries)} without a match so far.` };
     case "unknown":
