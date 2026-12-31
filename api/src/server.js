@@ -264,7 +264,7 @@ function logRecognitionResult(result) {
 
 function recordActivity(req, result) {
   const level = req.headers["x-vinylbuddy-level"];
-  activity.add({
+  return activity.add({
     outcome: outcomeOf(result),
     level,
     threshold: req.headers["x-vinylbuddy-threshold"],
@@ -299,9 +299,9 @@ function showUnrecognized(result = null) {
 }
 
 function applyShazamResult(req, result) {
-  recordActivity(req, result);
+  const { outcome } = recordActivity(req, result);
   if (showUnrecognized(result)) return;
-  if (!result?.success) {
+  if (outcome !== "match") {
     keepCurrentSong();
     return;
   }

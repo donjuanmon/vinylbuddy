@@ -165,6 +165,8 @@ For clips that the listener doesn't upload. JSON: `outcome` (`quiet` or `capture
 
 With a pick, `/api/now_playing` has the source `manual`. An unrecognized record without a pick has the source `unknown`, the title `Unknown record` and the picture of a spinning record.
 
+On a record that matched before, or an unknown one, another artist has to match twice within six minutes. A single one is ignored and has the outcome `doubtful` in `clips`.
+
 A record that matched before stays in `/api/now_playing` until it stops or is changed; after ten misses the title is the album and the source `same_record`.
 
 The history is saved in `history.json` in `DATA_DIR` (default `/app/uploads` in the image).

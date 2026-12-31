@@ -109,6 +109,38 @@ test("misses after a match are the same record until there is time to change it"
   assert.equal(activity.currentSong(), null);
 });
 
+test("a single match by another artist on the same record is ignored", () => {
+  const { activity, feed } = listen();
+  const cord = { title: "The Silver Cord", artist: "King Gizzard & The Lizard Wizard" };
+  feed("match", 4, { track: cord });
+  feed("miss", 15);
+  feed("match", 1, { track: { title: "Take Me Away", artist: "OSPHOR" } });
+  feed("miss", 9);
+  feed("match", 1, { track: { title: "Pursuit", artist: "Halishan" } });
+  feed("miss", 3);
+  assert.deepEqual(activity.plays.map((play) => play.title), ["The Silver Cord"]);
+  assert.equal(activity.currentSong().title, "The Silver Cord");
+  assert.deepEqual([activity.status().code, activity.status().tries], ["same_record", 29]);
+});
+
+test("a second match confirms another artist, for example on a compilation", () => {
+  const { activity, feed } = listen();
+  feed("match", 2, { track: SADIE });
+  feed("match", 1, { track: { title: "So What", artist: "Miles Davis" } });
+  assert.equal(activity.currentSong().title, "Sexy Sadie");
+  feed("match", 1, { track: { title: "So What", artist: "Miles Davis" } });
+  assert.equal(activity.currentSong().title, "So What");
+  assert.equal(activity.clips.filter((clip) => clip.outcome === "match").length, 4);
+});
+
+test("after a change of record, the first match counts right away", () => {
+  const { activity, feed } = listen();
+  feed("match", 2, { track: SADIE });
+  feed("quiet", 2);
+  feed("match", 1, { track: { title: "So What", artist: "Miles Davis" } });
+  assert.equal(activity.currentSong().title, "So What");
+});
+
 test("a match from yesterday says nothing about today's record", () => {
   const { activity, clock, feed } = listen();
   feed("match", 1, { track: SADIE });
@@ -179,4 +211,15 @@ test("nothing can be picked when no record plays", () => {
   assert.equal(activity.canPick(), true);
   feed("quiet", 4);
   assert.equal(activity.canPick(), false);
+});
+
+test("a stray match doesn't name an unknown record, but two do", () => {
+  const { activity, feed } = listen();
+  feed("miss", 8);
+  feed("match", 1, { track: BLUES });
+  assert.equal(activity.status().code, "unknown");
+  feed("miss", 2);
+  feed("match", 1, { track: SADIE });
+  assert.equal(activity.status().code, "playing");
+  assert.equal(activity.currentSong().title, "Sexy Sadie");
 });
