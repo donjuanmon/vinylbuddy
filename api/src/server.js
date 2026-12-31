@@ -301,6 +301,10 @@ function showUnrecognized(result = null) {
 function applyShazamResult(req, result) {
   recordActivity(req, result);
   if (showUnrecognized(result)) return;
+  if (!result?.success) {
+    keepCurrentSong();
+    return;
+  }
   updateNowPlaying(result);
   updateRecordContext(result);
 }
@@ -324,15 +328,20 @@ function getNowPlayingState() {
   };
 }
 
-// A restart, such as an update, shouldn't blank the display in the middle of a record
-function resumeAfterRestart() {
-  if (showUnrecognized()) return;
-  const song = activity.resumable();
+// Keeps the last song while its record plays on without matches, also after a restart. When the
+// song must be over, it becomes the album.
+function keepCurrentSong() {
+  const song = activity.currentSong();
   if (!song) return;
+  const lost = activity.status().code === "same_record";
+  if (nowPlayingState.state === "playing" && !lost) {
+    nowPlayingState.updated_at = new Date().toISOString();
+    return;
+  }
   updateNowPlaying({
     success: true,
-    method: "shazam",
-    recording: { title: song.title, artist: song.artist },
+    method: lost ? "same_record" : "shazam",
+    recording: { title: (lost && song.album) || song.title, artist: song.artist },
     release: { title: song.album },
     coverArtUrl: song.image_url,
   });
@@ -409,8 +418,8 @@ fastify.post("/api/listener_report", async (req, reply) => {
     return reply.code(400).send({ error: "outcome must be quiet or capture_error" });
   }
   activity.add({ outcome, level, threshold, error });
-  // The listener clears what it matched itself, but it doesn't know about these two
-  if (activity.status().code === "stopped" && ["manual", "unknown"].includes(nowPlayingState.source)) {
+  // The listener clears what it matched itself, but it doesn't know about these
+  if (activity.status().code === "stopped" && ["manual", "unknown", "same_record"].includes(nowPlayingState.source)) {
     resetPlaybackState(new Date().toISOString());
   }
   return { ok: true };
@@ -819,7 +828,7 @@ fastify.setNotFoundHandler((req, res) => {
 
 const start = async () => {
   try {
-    resumeAfterRestart();
+    if (!showUnrecognized()) keepCurrentSong();
     await fastify.listen({ host: "0.0.0.0", port: PORT });
     console.log(`API server listening on port ${PORT}`);
   } catch (err) {

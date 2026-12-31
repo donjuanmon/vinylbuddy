@@ -93,12 +93,27 @@ test("the history survives a restart, and a broken file is kept aside", async (t
 
 const CORD = { title: "The Silver Cord", artist: "King Gizzard & The Lizard Wizard", year: "2023", image_url: "https://a.mzstatic.com/c.jpg" };
 
-test("misses in the middle of a known record keep the last song for longer", () => {
+test("misses after a match are the same record until there is time to change it", () => {
   const { activity, feed } = listen();
   feed("match", 1, { track: SADIE });
   feed("miss", 9);
   assert.equal(activity.status().code, "searching");
-  feed("miss", 1);
+  feed("quiet", 1);
+  feed("miss", 40);
+  assert.equal(activity.status().code, "same_record");
+  assert.equal(activity.currentSong().title, "Sexy Sadie");
+  assert.equal(activity.plays.length, 1);
+  feed("quiet", 2);
+  feed("miss", 4);
+  assert.equal(activity.status().code, "unknown");
+  assert.equal(activity.currentSong(), null);
+});
+
+test("a match from yesterday says nothing about today's record", () => {
+  const { activity, clock, feed } = listen();
+  feed("match", 1, { track: SADIE });
+  clock.now += 86_400_000;
+  feed("miss", 4);
   assert.equal(activity.status().code, "unknown");
 });
 
@@ -131,7 +146,7 @@ test("another artist ends the pick after a quiet moment, or after three matches"
   assert.equal(activity.picked, null);
   assert.equal(activity.plays.at(-1).title, "Sexy Sadie");
   activity.pick(CORD);
-  feed("quiet", 1);
+  feed("quiet", 2);
   feed("match", 1, { track: BLUES });
   assert.equal(activity.picked, null);
 });
@@ -149,12 +164,12 @@ test("a wrong pick can be taken back or changed", () => {
 
 test("a restart shows the last song again, but not after the record stopped", () => {
   const { activity, feed } = listen();
-  assert.equal(activity.resumable(), null);
+  assert.equal(activity.currentSong(), null);
   feed("match", 1, { track: SADIE });
   feed("miss", 2);
-  assert.equal(activity.resumable().title, "Sexy Sadie");
+  assert.equal(activity.currentSong().title, "Sexy Sadie");
   feed("quiet", 4);
-  assert.equal(activity.resumable(), null);
+  assert.equal(activity.currentSong(), null);
 });
 
 test("nothing can be picked when no record plays", () => {
